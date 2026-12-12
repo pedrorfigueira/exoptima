@@ -275,10 +275,10 @@ exoptima/
 
 ## TODO
 - [ ] test different queue optimizations / schedulings
+- [ ] include the effect of priorities
 - [ ] homogeneize controls and plot outputs
 - [ ] create a tutorial video 
-- [ ] test RV precision estimation with ETCs - fudge factor needed at least for CORALIE
-- [ ] Implement monthly weather-loss statistics
+- [ ] test RV precision estimation with ETCs
 
 ## 📄 License
 

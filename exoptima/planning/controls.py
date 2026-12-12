@@ -189,19 +189,17 @@ def make_star_tab(app_state: AppState):
 
     def _update_star_state():
         valid_coords, _ = validate_coordinates(ra.value, dec.value)
+
         app_state.star_coords_valid = valid_coords
         app_state.star_vmag_defined = vmag.value is not None
 
-        if valid_coords:
-            app_state.star = Star(
-                name=star_name.value,
-                ra=ra.value,
-                dec=dec.value,
-                vmag=vmag.value,
-                sptype=sp_type.value,
-            )
-        else:
-            app_state.star = None
+        app_state.star = Star(
+            name=star_name.value,
+            ra=ra.value if valid_coords else None,
+            dec=dec.value if valid_coords else None,
+            vmag=vmag.value,
+            sptype=sp_type.value,
+        )
 
     # =================================================
     # SIMBAD resolve
@@ -465,7 +463,7 @@ def make_instrument_tab(app_state: AppState):
     # Weather losses
     # --------------------------------------------------
 
-    weather_title = pn.pane.HTML("<div style='font-size: 1.3em; font-weight: normal;'>Weather Losses (for Statistics)</div>")
+    weather_title = pn.pane.HTML("<div style='font-size: 1.3em; font-weight: normal;'>Expected Weather Losses</div>")
 
     weather_losses_mode = pn.widgets.RadioButtonGroup(
         options=["None", "Yearly average", "Monthly average"],
@@ -507,13 +505,13 @@ def make_instrument_tab(app_state: AppState):
         table_box.clear()
 
         if weather_losses_mode.value == "None" or stats is None:
-            info_box.object = "Statistics computed without weather losses."
+            info_box.object = "No weather losses displayed."
             return
 
         if weather_losses_mode.value == "Yearly average":
             loss = 1.0 - stats.yearly_usable_fraction
             info_box.object = (
-                f"Statistics computed with **{loss:.0%} weather losses**.<br><br>"
+                f"Reported average of **{loss:.0%} of weather losses**.<br><br>"
                 f"{stats.description}<br><br>"
                 f'<a href="{stats.reference_url}" target="_blank" '
                 f'rel="noopener noreferrer">Reference</a>'
@@ -524,12 +522,11 @@ def make_instrument_tab(app_state: AppState):
             if stats.monthly_usable_fraction is None:
                 info_box.object = (
                     "No information available. "
-                    "Monthly statistics computed with **no weather losses**."
                 )
                 return
 
             info_box.object = (
-                f"Statistics computed with **monthly weather losses**.<br><br>"
+                f"Reported monthly average of weather losses**.<br><br>"
                 f"{stats.description}<br><br>"
                 f'<a href="{stats.reference_url}" target="_blank" '
                 f'rel="noopener noreferrer">Reference</a>'

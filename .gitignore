@@ -13,3 +13,4 @@ build/
 *.pdf
 *.txt
 *.png
+!exoptima/assets/exoptima-favicon.png

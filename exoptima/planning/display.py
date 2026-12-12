@@ -27,6 +27,73 @@ from exoptima.tabs.components import make_app_title, make_divider
 from exoptima.config.computation import DEFAULT_ZENITH_AVOIDANCE_DEG
 
 # ------------------------------------------------------------------
+# Weather-loss helpers
+# ------------------------------------------------------------------
+
+def _weather_loss_for_date(app_state: AppState, date) -> tuple[float | None, str]:
+    """Return expected weather loss and its label for a calendar date."""
+    mode = getattr(app_state, "weather_losses_mode", "None")
+    inst = getattr(app_state, "instrument", None)
+    stats = getattr(getattr(inst, "observatory", None), "weather_statistics", None)
+
+    if mode == "None" or stats is None:
+        return None, ""
+    if mode == "Yearly average":
+        return 1.0 - stats.yearly_usable_fraction, "yearly average"
+    if mode == "Monthly average":
+        monthly = stats.monthly_usable_fraction
+        if not monthly:
+            return None, ""
+        usable = monthly.get(date.strftime("%b"))
+        if usable is None:
+            return None, ""
+        return 1.0 - usable, f"{date.strftime('%b')} average"
+    return None, ""
+
+
+def _weather_losses_for_nights(app_state: AppState, nights):
+    """Return expected weather-loss fractions for a sequence of nights."""
+    mode = getattr(app_state, "weather_losses_mode", "None")
+    inst = getattr(app_state, "instrument", None)
+    stats = getattr(getattr(inst, "observatory", None), "weather_statistics", None)
+
+    if mode == "None" or stats is None:
+        return None, ""
+    if mode == "Yearly average":
+        return np.full(len(nights), 1.0 - stats.yearly_usable_fraction), "yearly-average"
+    if mode == "Monthly average" and stats.monthly_usable_fraction:
+        losses = []
+        for night in nights:
+            usable = stats.monthly_usable_fraction.get(night.date.strftime("%b"))
+            if usable is None:
+                return None, ""
+            losses.append(1.0 - usable)
+        return np.asarray(losses, dtype=float), "monthly-average"
+    return None, ""
+
+
+def _add_weather_loss_box(
+    ax, app_state: AppState, date, fontsize: float = 7, pad: float = 0.3
+) -> None:
+    mode = getattr(app_state, "weather_losses_mode", "None")
+    if mode == "None":
+        return
+    loss, label = _weather_loss_for_date(app_state, date)
+    mode_label = "monthly" if mode == "Monthly average" else "yearly"
+    text = (
+        f"Expected weather loss ({label}): {loss:.0%}"
+        if loss is not None
+        else f"Expected weather loss ({mode_label}) unavailable"
+    )
+    ax.text(
+        0.02, 0.02, text, transform=ax.transAxes,
+        ha="left", va="bottom", fontsize=fontsize,
+        bbox=dict(boxstyle=f"round,pad={pad}", facecolor="white",
+                  edgecolor="lightgrey", alpha=0.9),
+    )
+
+
+# ------------------------------------------------------------------
 # Header
 # ------------------------------------------------------------------
 
@@ -454,6 +521,11 @@ def make_daily_observability_tab(app_state: AppState):
             ),
         )
 
+        _add_weather_loss_box(
+            ax_alt, app_state, night_start.to_datetime().date(),
+            fontsize=6.5, pad=0.2,
+        )
+
         # Time axis formatting: Major ticks: hours
         ax_alt.xaxis.set_major_locator(mdates.HourLocator(interval=1))
         ax_alt.xaxis.set_major_formatter(mdates.DateFormatter("%H"))
@@ -539,6 +611,17 @@ def make_daily_observability_tab(app_state: AppState):
         During the night, the target reaches a **minimum airmass of {obs.min_airmass:.2f}**, a **minimum Moon separation of {obs.min_moon_sep:.1f}°**, with an **average Moon illumination of {obs.mean_fli:.2f}**
         """
 
+            weather_loss, weather_label = _weather_loss_for_date(
+                app_state, obs.night_start.to_datetime().date()
+            )
+            weather_line = ""
+            if getattr(app_state, "weather_losses_mode", "None") != "None":
+                weather_line = (
+                    f"- **Expected weather loss ({weather_label}):** **{weather_loss:.0%}**"
+                    if weather_loss is not None
+                    else "- **Expected weather loss:** unavailable"
+                )
+
             return f"""
         ### Summary for Night Observability
         <span style="color:{verdict_color}; font-weight:bold;"> {verdict_text} </span>
@@ -547,6 +630,8 @@ def make_daily_observability_tab(app_state: AppState):
         **Total observable time:** **{hours} h {minutes} min** {time_window_str}
 
         {zenith_avoidance_line}
+
+        {weather_line}
 
         {extra_stats}
 
@@ -569,7 +654,7 @@ def make_daily_observability_tab(app_state: AppState):
     #     update_daily_observability,
     #     ["observability", "reference_time"],
     # )
-    app_state.param.watch(update_daily_observability, ["observability"])
+    app_state.param.watch(update_daily_observability, ["observability", "weather_losses_mode", "instrument"])
 
     return make_display_tab(
         plot_pane,
@@ -721,6 +806,10 @@ def make_monthly_observability_tab(app_state: AppState):
         ax.set_ylabel("Hours since night start", fontsize=9)
         ax.set_xlabel("Night", fontsize=9)
 
+        _add_weather_loss_box(
+            ax, app_state, app_state.reference_time.to_datetime().date()
+        )
+
         plot_pane.object = fig
         plt.close(fig)
 
@@ -743,11 +832,17 @@ def make_monthly_observability_tab(app_state: AppState):
             last_date = nights[-1].date.isoformat()
 
             if n_obs == 0:
+                weather_line = ""
+                mode = getattr(app_state, "weather_losses_mode", "None")
+                if mode != "None":
+                    weather_label = "monthly" if mode == "Monthly average" else "yearly"
+                    weather_line = f"- **Expected weather loss ({weather_label}) unavailable.**"
                 return f"""
         ### Summary for Monthly Observability
 
         - Observable nights: **0 / {n_total}**
         - The target is not observable on any night in this period.
+        {weather_line}
         """
 
             # Extract observable hours per night
@@ -770,27 +865,22 @@ def make_monthly_observability_tab(app_state: AppState):
             min_date = dates[idx_min].isoformat()
             max_date = dates[idx_max].isoformat()
 
-            # Weather-loss statistics: Yearly average
-
+            # Weather-loss-adjusted totals use the statistics applicable to each night.
             weather_line = ""
+            losses, weather_label = _weather_losses_for_nights(app_state, observable_nights)
+            if getattr(app_state, "weather_losses_mode", "None") != "None":
+                if losses is None:
+                    weather_line = (
+                        "\\n\\n        - **Expected weather loss (monthly) unavailable.**"
+                    )
+                else:
+                    usable = 1.0 - losses
+                    effective_nights = float(np.sum(usable))
+                    effective_hours = float(np.sum(obs_hours * usable))
+                    weather_line = f"""
 
-            inst = app_state.instrument
-            weather_losses_mode = getattr(app_state, "weather_losses_mode", None)
-
-            if (
-                    weather_losses_mode == "Yearly average"
-                    and inst is not None
-                    and inst.weather_statistics is not None
-            ):
-                p = inst.weather_statistics.yearly_usable_fraction
-
-                effective_nights = n_obs * p
-                effective_hours = obs_hours.sum() * p
-
-                weather_line = f"""
-
-        - **Considering yearly-averaged weather losses:**
-        **{effective_nights:.1f} effective nights**, **{effective_hours:.1f} h total observable time**
+        - **Considering {weather_label} weather losses:**
+          **{effective_nights:.1f} effective nights**, **{effective_hours:.1f} h total observable time**
         """
 
             return f"""
@@ -811,7 +901,7 @@ def make_monthly_observability_tab(app_state: AppState):
 
         stats_md.object = _make_monthly_stats_table(monthly)
 
-    app_state.param.watch(update_monthly_observability, ["monthly_observability"])
+    app_state.param.watch(update_monthly_observability, ["monthly_observability", "weather_losses_mode", "instrument"])
 
     return make_display_tab(
         plot_pane,
@@ -1001,6 +1091,36 @@ def make_yearly_observability_tab(app_state: AppState):
         ax.set_ylabel("Hours since night start", fontsize=9)
         ax.set_xlabel("Night", fontsize=9)
 
+        mode = getattr(app_state, "weather_losses_mode", "None")
+        inst = getattr(app_state, "instrument", None)
+        weather_stats = getattr(
+            getattr(inst, "observatory", None), "weather_statistics", None
+        )
+        if mode != "None":
+            if weather_stats is None:
+                weather_text = "Expected weather loss (yearly) unavailable"
+            elif mode == "Yearly average":
+                loss = 1.0 - weather_stats.yearly_usable_fraction
+                weather_text = f"Expected weather loss (yearly average): {loss:.0%}"
+            elif weather_stats.monthly_usable_fraction:
+                monthly_losses = [
+                    1.0 - value
+                    for value in weather_stats.monthly_usable_fraction.values()
+                ]
+                weather_text = (
+                    "Expected weather loss (monthly range): "
+                    f"{min(monthly_losses):.0%}–{max(monthly_losses):.0%}"
+                )
+            else:
+                weather_text = "Expected weather loss (monthly) unavailable"
+
+            ax.text(
+                0.02, 0.02, weather_text, transform=ax.transAxes,
+                ha="left", va="bottom", fontsize=7,
+                bbox=dict(boxstyle="round,pad=0.3", facecolor="white",
+                          edgecolor="lightgrey", alpha=0.9),
+            )
+
         plot_pane.object = fig
         plt.close(fig)
 
@@ -1021,11 +1141,17 @@ def make_yearly_observability_tab(app_state: AppState):
             last_date = nights[-1].date.isoformat()
 
             if n_obs == 0:
+                weather_line = ""
+                mode = getattr(app_state, "weather_losses_mode", "None")
+                if mode != "None":
+                    weather_label = "monthly" if mode == "Monthly average" else "yearly"
+                    weather_line = f"- **Expected weather loss ({weather_label}) unavailable.**"
                 return f"""
         ### Summary for Yearly Observability
 
         - **Observable night fraction:** **0.0%**
         - The target is not observable on any night in this period.
+        {weather_line}
         """
 
             obs_hours = np.array([
@@ -1045,24 +1171,21 @@ def make_yearly_observability_tab(app_state: AppState):
             min_date = observable_nights[idx_min].date.isoformat()
             max_date = observable_nights[idx_max].date.isoformat()
 
-            # Weather-loss line
+            # Weather-loss-adjusted totals use the statistics applicable to each night.
             weather_line = ""
+            losses, weather_label = _weather_losses_for_nights(app_state, observable_nights)
+            if getattr(app_state, "weather_losses_mode", "None") != "None":
+                if losses is None:
+                    weather_line = (
+                        "\\n\\n        - **Expected weather loss (yearly) unavailable.**"
+                    )
+                else:
+                    usable = 1.0 - losses
+                    effective_nights = float(np.sum(usable))
+                    effective_hours = float(np.sum(obs_hours * usable))
+                    weather_line = f"""
 
-            inst = app_state.instrument
-            weather_mode = app_state.weather_losses_mode
-
-            if (
-                    weather_mode == "Yearly average"
-                    and inst is not None
-                    and inst.weather_statistics is not None
-            ):
-                p = inst.weather_statistics.yearly_usable_fraction
-                effective_nights = n_obs * p
-                effective_hours = total_hours * p
-
-                weather_line = f"""
-
-        - **Considering yearly-averaged weather losses:**
+        - **Considering {weather_label} weather losses:**
           **{effective_nights:.1f} effective nights**, **{effective_hours:.1f} h total observable time**
         """
 
@@ -1084,7 +1207,7 @@ def make_yearly_observability_tab(app_state: AppState):
 
         stats_md.object = _make_yearly_stats_table(yearly)
 
-    app_state.param.watch(update_yearly_observability, ["yearly_observability"])
+    app_state.param.watch(update_yearly_observability, ["yearly_observability", "weather_losses_mode", "instrument"])
 
     return make_display_tab(
         plot_pane,

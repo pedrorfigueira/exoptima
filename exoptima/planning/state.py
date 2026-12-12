@@ -20,8 +20,8 @@ from exoptima.config.instruments import Instrument, INSTRUMENTS
 @dataclass(frozen=True)
 class Star:
     name: str
-    ra: str
-    dec: str
+    ra: str | None
+    dec: str | None
     vmag: float | None
     sptype: str
 

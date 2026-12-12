@@ -90,6 +90,7 @@ class Instrument:
     altaz_mount: bool = True            # mount type
 
     rv_estimation: Optional[RVEstimation] = None
+    transmission: float = 1.0           # transmission scale factor
 
 # ------------------------------------------------------------------
 # Observatories
@@ -297,9 +298,9 @@ INSTRUMENTS: Dict[str, Instrument] = {
     "EXOTICA": Instrument(
         name="EXOTICA",
         observatory=CALAR_ALTO,
-        resolution=65000,
+        resolution=70000,
         central_wavelength_um=0.55,
-        fiber_diameter_arcsec=1.5,
+        fiber_diameter_arcsec=1.6,
         telescope_diameter=1.23,
         telescope_preset=60.0,
         readout=30.0,

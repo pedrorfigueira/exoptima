@@ -345,6 +345,10 @@ def compute_rv_precision(
     # Base SNR (no losses)
     snr = snr_ref * diameter_factor * time_factor * mag_factor
 
+    # Apply spectrograph transmission correction when scaling from ESPRESSO
+    if instrument.rv_estimation is None:
+        snr *= math.sqrt(instrument.transmission)
+
     # --------------------------------------------------
     # Throughput corrections (relative to reference conditions)
     # --------------------------------------------------

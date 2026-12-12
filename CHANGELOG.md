@@ -101,3 +101,13 @@
 ### Fixed
 - Minor issues with display widgets, including rounding of input values and handling of NaNs.
 - Improved consistency of observability calculations and handling of observing constraints.
+
+## v2.1.0 — 2026-12-12
+
+### Added
+- Transmission scale factor defined per instrument (defaults at 1.0)
+- Weather loss information included in planning plots and summary
+
+### Fixed
+- missing favicon included
+- RV precision calculation possible without target definition
